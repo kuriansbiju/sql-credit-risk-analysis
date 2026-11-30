@@ -1,1 +1,11 @@
+# Raw data (1.1 GB, not redistributed)
 *.csv
+
+# Python / Jupyter
+__pycache__/
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# Local secrets
+.env
