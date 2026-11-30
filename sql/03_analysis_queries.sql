@@ -274,6 +274,48 @@ ORDER BY grade, verification_status;
 
 
 -- ------------------------------------------------------------
+-- SECTION 4: COST OF A WRONG LENDING DECISION
+-- ------------------------------------------------------------
+-- These two averages set the costs used to choose the PD cut-off in
+-- notebooks/pd_model.ipynb (section 8). Mature loans only (issued before 2016).
+--
+-- The payment columns were not carried into the clean loans table, so they
+-- are read from staging_loans, which links to loans through rn = customer_id.
+-- NULLIF guards against empty strings in the raw TEXT columns.
+
+-- Cost of APPROVING a loan that defaults (false negative):
+--   principal still owed at charge-off
+--   minus recoveries collected afterwards
+--   minus interest already received before the default.
+-- README figure: about $5,985 per defaulted loan.
+SELECT
+    COUNT(*) AS num_defaulted,
+    ROUND(AVG(
+          NULLIF(s.funded_amnt, '')::DECIMAL
+        - NULLIF(s.total_rec_prncp, '')::DECIMAL
+        - COALESCE(NULLIF(s.recoveries, '')::DECIMAL, 0)
+        - NULLIF(s.total_rec_int, '')::DECIMAL
+    ), 2) AS avg_net_loss_per_default
+FROM loans l
+JOIN staging_loans s ON s.rn = l.customer_id
+WHERE l.loan_status IN ('Charged Off', 'Default', 'Does not meet the credit policy. Status:Charged Off')
+  AND l.issue_d < '2016-01-01';
+
+-- Cost of REJECTING a loan that would have been repaid (false positive):
+--   the interest the lender would have earned on it.
+-- This is an upper bound: it ignores funding and servicing costs, which the
+-- data does not have. The notebook therefore also tests 50% and 25% of it.
+-- README figure: about $2,691 per fully repaid loan.
+SELECT
+    COUNT(*) AS num_fully_paid,
+    ROUND(AVG(NULLIF(s.total_rec_int, '')::DECIMAL), 2) AS avg_interest_per_repaid_loan
+FROM loans l
+JOIN staging_loans s ON s.rn = l.customer_id
+WHERE l.loan_status IN ('Fully Paid', 'Does not meet the credit policy. Status:Fully Paid')
+  AND l.issue_d < '2016-01-01';
+
+
+-- ------------------------------------------------------------
 -- NEXT: Phase 5 (Python + logistic regression PD model)
 -- Training data should use mature vintages only (issued before 2016),
 -- because recent loans are mostly unresolved and biased toward quick outcomes.
